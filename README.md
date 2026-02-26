@@ -26,7 +26,7 @@
 - Redis 7+
 - Git
 
-### Instalación (< 5 minutos)
+### Instalación
 ```bash
 # 1. Clonar repositorio
 git clone https://github.com/tu-usuario/fintech-multipais.git
@@ -52,18 +52,8 @@ npm run dev
 # 7. Acceder
 Frontend:  http://localhost:5173
 Backend:   http://localhost:3001
-Health:    http://localhost:3001/health
 ```
 
-### Verificación
-```bash
-# En terminal 3, ejecutar script de verificación
-bash verify-all.sh
-```
-
-Debería mostrar: ✅ Todos los servicios correctamente
-
----
 
 ## 🏗️ Arquitectura
 
@@ -386,155 +376,6 @@ users (1) ──────── (N) credit_applications
 
 ---
 
-## 📈 Escalabilidad
-
-### Problema: Millones de Solicitudes
-
-**Proyección:**
-- 1M solicitudes/mes = ~33K/día = ~23/min en pico
-- En 3 años: 36M solicitudes
-
-### Estrategia de Escalado
-
-#### 1. **Base de Datos (PostgreSQL)**
-
-**Índices Críticos:**
-```sql
--- Lectura de solicitudes
-CREATE INDEX idx_apps_status_created 
-  ON credit_applications(status, created_at DESC);
-
--- Búsquedas por país
-CREATE INDEX idx_apps_country_status 
-  ON credit_applications(country_code, status);
-
--- Auditoría
-CREATE INDEX idx_audit_app_created 
-  ON audit_logs(application_id, created_at DESC);
-
--- Búsqueda por documento
-CREATE INDEX idx_apps_doc_country 
-  ON credit_applications(identity_document, country_code)
-  WHERE status != 'ARCHIVED';
-```
-
-**Particionamiento (para 10M+ registros):**
-```sql
--- Particionar por país
-CREATE TABLE credit_applications_co PARTITION OF credit_applications
-  FOR VALUES IN ('CO');
-
-CREATE TABLE credit_applications_es PARTITION OF credit_applications
-  FOR VALUES IN ('ES');
-
--- Particionar por fecha (por año)
-CREATE TABLE applications_2024 PARTITION OF credit_applications
-  FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
-```
-
-**Estrategia de Archivado:**
-```sql
--- Mover solicitudes antiguas a tabla de archivos
-CREATE TABLE credit_applications_archive (LIKE credit_applications);
-
--- Cada 6 meses:
--- INSERT INTO credit_applications_archive 
---   SELECT * FROM credit_applications 
---   WHERE created_at < NOW() - INTERVAL '6 months'
---   AND status IN ('APPROVED', 'REJECTED');
--- DELETE FROM credit_applications WHERE created_at < ...
-```
-
-**Compresión:**
-- JSONB bank_info se comprime bien (~60% reducción)
-- Audit logs se archivan después de 2 años
-
-#### 2. **Aplicación (Node.js)**
-
-**Horizontal Scaling:**
-```yaml
-# K8s deployment con 5-10 replicas
-replicas: 10
-resources:
-  limits:
-    memory: 512Mi
-    cpu: 500m
-```
-
-**Pool de conexiones:**
-```javascript
-// Sequelize
-max: 20,          // máximo de conexiones
-min: 5,           // mínimo
-idle: 10000,      // timeout
-acquire: 30000
-```
-
-**Worker scaling:**
-```yaml
-# Risk evaluation workers
-replicas: 5  # Procesar 5 jobs en paralelo
-```
-
-#### 3. **Caché (Redis)**
-
-**Estrategia:**
-```
-Cacheable:
-  - Solicitudes por ID (TTL: 5 min)
-  - Listados filtrados (TTL: 2 min)
-  - Catálogos de países (TTL: 1 día)
-
-No cacheable:
-  - Datos en tiempo real
-  - Información sensible (PII)
-  - Estados transitorios
-```
-
-**Invalidación:**
-```javascript
-// Al actualizar solicitud:
-await cache.delete(`application:${id}`)
-await cache.invalidatePattern(`applications:list:*`)
-```
-
-#### 4. **Cuellos de Botella Identificados**
-
-| Cuello | Problema | Solución |
-|--------|----------|----------|
-| **BD - Lookup por documento** | Búsquedas lentas | Índice `(country_code, identity_document)` |
-| **Consulta de auditoría** | Millones de registros | Particionar por app_id ranges |
-| **Webhooks salientes** | Bloqueo de requests | Queue asincrónica |
-| **Listado de solicitudes** | Paginación lenta | Cursor-based pagination |
-| **Socket.IO broadcast** | Todos reciben todo | Usar rooms por país |
-
-#### 5. **Plan de Carga**
-```
-Hasta 100K solicitudes:
-  ✅ Configuración actual es suficiente
-
-De 100K a 1M:
-  → Agregar índices adicionales
-  → Particionamiento por país
-  → 3 replicas de backend
-  → 2 workers de risk evaluation
-
-De 1M a 10M:
-  → Particionamiento por fecha (año)
-  → Read replicas en PostgreSQL
-  → 10 replicas de backend
-  → 5 workers dedicados
-  → Redis Cluster (si es necesario)
-
-Más de 10M:
-  → Sharding por país
-  → Microservicios por país
-  → DynamoDB o MongoDB para caché
-  → CDN para static content
-```
-
----
-
 ## 🔐 Seguridad
 
 ### 1. **Autenticación**
@@ -782,12 +623,6 @@ GET    /api/test/audit/applications/:id  → Historial de cambios
 ```
 POST   /api/webhooks/bank-status    → Recibir webhook del banco
 GET    /api/test/webhooks/logs/:appId    → Ver logs de webhooks
-```
-
-### Health
-```
-GET    /health                       → Estado del sistema
-GET    /api/debug/queue-status       → Estado de la queue
 ```
 
 ---

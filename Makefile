@@ -10,7 +10,7 @@ help:
 	@echo "clean      - Clean all"
 
 setup: install
-	@echo "✅ Setup complete"
+	@echo "Setup complete"
 
 install:
 	cd backend && npm install
