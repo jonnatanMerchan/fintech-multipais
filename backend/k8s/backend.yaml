@@ -1,0 +1,85 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+  namespace: fintech
+data:
+  NODE_ENV: production
+  PORT: "3001"
+  DB_HOST: postgres-service
+  DB_PORT: "5432"
+  DB_NAME: fintech_prod
+  DB_USER: postgres
+  REDIS_URL: redis://redis-service:6379
+  JWT_EXPIRES_IN: 24h
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: backend-secret
+  namespace: fintech
+type: Opaque
+stringData:
+  DB_PASSWORD: changeme123
+  JWT_SECRET: your-secret-key-change-me
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fintech-backend
+  namespace: fintech
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: fintech-backend
+  template:
+    metadata:
+      labels:
+        app: fintech-backend
+    spec:
+      containers:
+      - name: backend
+        image: fintech-backend:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 3001
+        envFrom:
+        - configMapRef:
+            name: backend-config
+        - secretRef:
+            name: backend-secret
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3001
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3001
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fintech-backend-service
+  namespace: fintech
+spec:
+  selector:
+    app: fintech-backend
+  ports:
+  - name: http
+    protocol: TCP
+    port: 3001
+    targetPort: 3001
+  type: ClusterIP

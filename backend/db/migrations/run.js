@@ -16,7 +16,6 @@ const client = new pg.Client({
 async function runMigrations() {
   try {
     await client.connect();
-    console.log('✅ Connected to database');
 
     const files = ['001_init.sql', '002_indexes.sql', '003_triggers.sql'];
 
@@ -25,12 +24,9 @@ async function runMigrations() {
       const sql = fs.readFileSync(filePath, 'utf-8');
       
       await client.query(sql);
-      console.log(`✅ Migration: ${file}`);
     }
 
-    console.log('\n✅ All migrations completed');
   } catch (error) {
-    console.error('❌ Error:', error.message);
     process.exit(1);
   } finally {
     await client.end();
